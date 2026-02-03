@@ -303,11 +303,13 @@ const handleBayar = async () => {
     console.log("Payment response:", result);
 
     // 3️⃣ redirect ke checkout
-    if (result.checkoutUrl) {
-      // window.location.href = result.checkoutUrl;
-    } else {
-      alert("Link pembayaran tidak ditemukan");
-    }
+if (result.checkoutUrl) {
+  setPaymentLink(result.checkoutUrl); // ⬅️ simpan URL
+  setShowPaymentLink(true);           // ⬅️ trigger UI
+} else {
+  alert("Link pembayaran tidak ditemukan");
+}
+
   } catch (error) {
     console.error(error);
     alert("Gagal memproses pembayaran");
