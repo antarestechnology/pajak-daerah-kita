@@ -190,70 +190,130 @@ export default function PajakApp() {
 
   // Fungsi cek tagihan (simulasi - nanti bisa diganti dengan API real)
   const handleCekTagihan = async (e) => {
-    e.preventDefault();
-    
-    if (!selectedProvinsi || !selectedKabupaten) {
-      alert('Silakan pilih Provinsi dan Kabupaten/Kota terlebih dahulu');
-      return;
-    }
-    
-    setIsCheckingTagihan(true);
+  e.preventDefault();
 
-    // Simulasi API call
-    setTimeout(() => {
-      // Data sample tagihan
-      let dataTagihan = {
-        nama: 'Budi Santoso',
-        alamat: 'Jl. Merdeka No. 123, ' + selectedKabupaten + ', ' + selectedProvinsi,
-        provinsi: selectedProvinsi,
-        kabupaten: selectedKabupaten,
-        nominal: 0,
-        denda: 0,
-        total: 0
-      };
+  if (!selectedProvinsi || !selectedKabupaten) {
+    alert('Silakan pilih Provinsi dan Kabupaten/Kota terlebih dahulu');
+    return;
+  }
 
-      // Generate nominal sesuai jenis pajak
-      if (selectedPajak.id === 'pbb') {
-        if (pbbType === 'individu') {
-          dataTagihan.nominal = 1250000;
-          dataTagihan.nop = nop;
-        } else {
-          dataTagihan.nominal = 5750000;
-          dataTagihan.nomorKolektif = nomorKolektif;
-        }
-        dataTagihan.tahun = tahunPajak;
-      } else if (selectedPajak.id === 'bphtb') {
-        dataTagihan.nominal = 15000000;
-        dataTagihan.nomorBPHTB = nomorBPHTB;
-      } else if (selectedPajak.id === 'pbjt') {
-        dataTagihan.nominal = 2500000;
-        dataTagihan.nomorBilling = nomorBilling;
-      } else {
-        dataTagihan.nominal = 850000;
-        dataTagihan.nomorBilling = nomorBilling;
+  setIsCheckingTagihan(true);
+
+  try {
+    const payload = {
+      jenis_pajak: selectedPajak.id,
+      tipe_pbb: selectedPajak.id === 'pbb' ? pbbType : null,
+      nop: pbbType === 'individu' ? nop : null,
+      nomor_kolektif: pbbType === 'kolektif' ? nomorKolektif : null,
+      nomor_billing:
+        selectedPajak.id === 'pbjt' || selectedPajak.id === 'lainnya'
+          ? nomorBilling
+          : null,
+      nomor_bphtb: selectedPajak.id === 'bphtb' ? nomorBPHTB : null,
+      tahun_pajak: tahunPajak,
+      provinsi: selectedProvinsi,
+      kabupaten: selectedKabupaten
+    };
+
+    const response = await fetch(
+      'https://n8n.usearkhe.com/webhook/pajakdaerahkita',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(payload)
       }
+    );
 
-      // Hitung denda jika ada (contoh 2% dari nominal)
-      dataTagihan.denda = Math.floor(dataTagihan.nominal * 0.02);
-      dataTagihan.total = dataTagihan.nominal + dataTagihan.denda;
+const result = await response.json();
 
-      setTagihanData(dataTagihan);
-      setIsCheckingTagihan(false);
-    }, 1500);
-  };
+if (!result || !result.length || !result[0].data) {
+  throw new Error('Tagihan tidak ditemukan');
+}
 
-  // Fungsi bayar
-  const handleBayar = () => {
-    // Generate link pembayaran sample
-    const linkPembayaran = `https://payment-gateway.example.com/pay?ref=${Date.now()}&amount=${tagihanData.total}`;
-    setPaymentLink(linkPembayaran);
-    setShowPaymentLink(true);
+const resData = result[0].data;
+const detail = resData.detail;
 
-    // Simpan ke riwayat setelah 2 detik (simulasi pembayaran berhasil)
-    setTimeout(() => {
-      simpanKeRiwayat();
-    }, 2000);
-  };
+setTagihanData({
+  // wilayah
+  provinsi: selectedProvinsi,
+  kabupaten: selectedKabupaten,
+
+  // identitas
+  nama: detail.namaWp,
+  alamat: detail.alamatOp,
+  nop: detail.nop,
+  tahun: detail.tahunPajak,
+
+  // nominal
+  nominal: detail.pokok,
+  denda: resData.denda,
+  total: resData.totalTagihan,
+
+  // tambahan (opsional)
+  jatuhTempo: resData.tanggalJatuhTempo
+});
+
+  } catch (error) {
+    console.error(error);
+    alert('Gagal cek tagihan, silakan coba lagi');
+  } finally {
+    setIsCheckingTagihan(false);
+  }
+};
+
+
+const handleBayar = async () => {
+  if (!tagihanData) {
+    alert("Data tagihan belum tersedia");
+    return;
+  }
+
+  try {
+    // 1️⃣ simpan riwayat dulu
+    simpanKeRiwayat({
+      nop: tagihanData.nop,
+      tahun: tagihanData.tahun,
+      nama: tagihanData.nama,
+      total: tagihanData.total,
+      tipe: "pbb"
+    });
+
+    // 2️⃣ hit n8n untuk payment link
+    const response = await fetch(
+      "https://n8n.usearkhe.com/webhook/payment-link",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          nop: tagihanData.nop,
+          tahun: tagihanData.tahun,
+          amount: tagihanData.total,
+          tipe:" pbb"
+      
+
+        })
+      }
+    );
+
+    const result = await response.json();
+    console.log("Payment response:", result);
+
+    // 3️⃣ redirect ke checkout
+    if (result.checkoutUrl) {
+      // window.location.href = result.checkoutUrl;
+    } else {
+      alert("Link pembayaran tidak ditemukan");
+    }
+  } catch (error) {
+    console.error(error);
+    alert("Gagal memproses pembayaran");
+  }
+};
+
 
   const simpanKeRiwayat = async () => {
     const pembayaranBaru = {
@@ -277,9 +337,6 @@ export default function PajakApp() {
     setShowSuccess(true);
     setTimeout(() => {
       setShowSuccess(false);
-      setActiveTab('riwayat');
-      setSelectedPajak(null);
-      resetForm();
     }, 2500);
   };
 
@@ -767,7 +824,7 @@ export default function PajakApp() {
                                 <p className="text-lg font-bold text-slate-800">{formatRupiah(tagihanData.nominal)}</p>
                               </div>
                               <div className="flex justify-between items-center">
-                                <p className="text-slate-700 font-medium">Denda (2%)</p>
+                                <p className="text-slate-700 font-medium">Denda</p>
                                 <p className="text-lg font-bold text-red-600">{formatRupiah(tagihanData.denda)}</p>
                               </div>
                               <div className="border-t-2 border-slate-300 pt-3 mt-3">
